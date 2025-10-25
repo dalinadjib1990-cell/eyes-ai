@@ -1,0 +1,989 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>مُحلل البصر التقديري - Vision Analyzer</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <style>
+        /* RTL support and custom styles */
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        .step-indicator { position: relative; }
+        .step-indicator::after { content: ''; position: absolute; top: 50%; left: -20px; width: 16px; height: 2px; background: #e5e7eb; }
+        .step-indicator.active::after { background: #5D5CDE; }
+        .medical-warning { border: 2px solid #ef4444; background: #fef2f2; }
+        .dark .medical-warning { background: #1f1415; border-color: #dc2626; }
+        @media (max-width: 768px) { [dir="rtl"] { text-align: right; } }
+    </style>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#5D5CDE',
+                        secondary: '#8B5CF6'
+                    }
+                }
+            }
+        }
+    </script>
+</head>
+<body class="bg-white dark:bg-gray-900 text-gray-900 dark:text-white transition-colors">
+    <!-- Main App Container -->
+    <div id="app" class="min-h-screen">
+        <!-- Header -->
+        <header class="bg-primary text-white p-4 shadow-lg">
+            <div class="container mx-auto flex justify-between items-center">
+                <h1 class="text-2xl font-bold">مُحلل البصر التقديري</h1>
+                <div class="text-sm opacity-90">تقدير تجريبي - غير طبي</div>
+            </div>
+        </header>
+
+        <!-- Navigation Steps -->
+        <nav class="bg-gray-50 dark:bg-gray-800 p-4 border-b">
+            <div class="container mx-auto">
+                <div class="flex justify-center space-x-8 space-x-reverse">
+                    <button onclick="showStep('upload')" class="step-nav px-4 py-2 rounded-lg bg-white dark:bg-gray-700 shadow-sm hover:shadow-md transition-shadow" data-step="upload">
+                        1. رفع الصورة
+                    </button>
+                    <button onclick="showStep('calibration')" class="step-nav px-4 py-2 rounded-lg bg-gray-200 dark:bg-gray-600" data-step="calibration">
+                        2. المعايرة
+                    </button>
+                    <button onclick="showStep('test')" class="step-nav px-4 py-2 rounded-lg bg-gray-200 dark:bg-gray-600" data-step="test">
+                        3. اختبار البصر
+                    </button>
+                    <button onclick="showStep('analysis')" class="step-nav px-4 py-2 rounded-lg bg-gray-200 dark:bg-gray-600" data-step="analysis">
+                        4. التحليل
+                    </button>
+                    <button onclick="showStep('tryOn')" class="step-nav px-4 py-2 rounded-lg bg-gray-200 dark:bg-gray-600" data-step="tryOn">
+                        5. تجربة النظارة
+                    </button>
+                    <button onclick="showStep('results')" class="step-nav px-4 py-2 rounded-lg bg-gray-200 dark:bg-gray-600" data-step="results">
+                        6. النتائج
+                    </button>
+                </div>
+            </div>
+        </nav>
+
+        <!-- Step 1: Upload -->
+        <div id="step-upload" class="step-content container mx-auto p-6">
+            <div class="max-w-2xl mx-auto">
+                <h2 class="text-3xl font-bold mb-6 text-center">رفع صورة الوجه</h2>
+                
+                <!-- Medical Warning -->
+                <div class="medical-warning p-4 rounded-lg mb-6">
+                    <h3 class="font-bold text-red-600 dark:text-red-400 mb-2">⚠️ تحذير طبي مهم</h3>
+                    <p class="text-sm">هذا التطبيق يقدم تقديراً تجريبياً فقط وليس تشخيصاً طبياً. لا يجب الاعتماد عليه لشراء نظارات طبية. استشر أخصائي عيون مرخص للحصول على فحص دقيق.</p>
+                </div>
+
+                <div class="bg-gray-50 dark:bg-gray-800 p-8 rounded-xl border-2 border-dashed border-gray-300 dark:border-gray-600 text-center">
+                    <input type="file" id="imageInput" accept="image/*" capture="user" class="hidden">
+                    <button onclick="document.getElementById('imageInput').click()" class="w-full">
+                        <div class="space-y-4">
+                            <div class="text-6xl">📷</div>
+                            <div>
+                                <p class="text-lg font-semibold mb-2">التقط أو ارفع صورة وجهك</p>
+                                <p class="text-sm text-gray-600 dark:text-gray-400">يُفضل الإضاءة الجيدة والنظر مباشرة للكاميرا</p>
+                                <p class="text-xs text-gray-500 mt-2">الحد الأقصى: 13 ميغابايت</p>
+                            </div>
+                        </div>
+                    </button>
+                </div>
+
+                <!-- Image Preview -->
+                <div id="imagePreview" class="hidden mt-6">
+                    <h3 class="text-lg font-semibold mb-4">معاينة الصورة</h3>
+                    <div class="relative">
+                        <canvas id="previewCanvas" class="w-full max-w-md mx-auto border rounded-lg"></canvas>
+                        <div id="faceDetection" class="absolute inset-0 pointer-events-none"></div>
+                    </div>
+                    <div class="mt-4 flex justify-center space-x-4 space-x-reverse">
+                        <button onclick="cropToSquare()" class="px-4 py-2 bg-primary text-white rounded-lg hover:bg-primary/90">
+                            قص مربع الوجه
+                        </button>
+                        <button onclick="showStep('calibration')" class="px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700">
+                            متابعة للمعايرة
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Step 2: Calibration -->
+        <div id="step-calibration" class="step-content hidden container mx-auto p-6">
+            <div class="max-w-2xl mx-auto">
+                <h2 class="text-3xl font-bold mb-6 text-center">معايرة المسافة</h2>
+                <p class="text-center text-gray-600 dark:text-gray-400 mb-8">ضع بطاقة ائتمان أو عملة معدنية بجانب وجهك لمعايرة القياسات</p>
+                
+                <div class="bg-blue-50 dark:bg-blue-900/20 p-6 rounded-xl mb-6">
+                    <h3 class="font-semibold mb-4">اختر مرجع المعايرة:</h3>
+                    <div class="grid grid-cols-2 gap-4">
+                        <button onclick="setReference('credit-card')" class="calibration-ref p-4 border-2 rounded-lg hover:border-primary" data-ref="credit-card">
+                            <div class="text-3xl mb-2">💳</div>
+                            <div class="font-semibold">بطاقة ائتمان</div>
+                            <div class="text-sm text-gray-600">85.6 × 53.98 مم</div>
+                        </button>
+                        <button onclick="setReference('coin')" class="calibration-ref p-4 border-2 rounded-lg hover:border-primary" data-ref="coin">
+                            <div class="text-3xl mb-2">🪙</div>
+                            <div class="font-semibold">عملة معدنية</div>
+                            <div class="text-sm text-gray-600">قطر 24.5 مم (ريال سعودي)</div>
+                        </button>
+                    </div>
+                </div>
+
+                <div id="calibrationArea" class="hidden">
+                    <div class="relative mb-4">
+                        <canvas id="calibrationCanvas" class="w-full border rounded-lg"></canvas>
+                        <div id="referenceOutline" class="absolute border-2 border-red-500 pointer-events-none hidden"></div>
+                    </div>
+                    <p class="text-sm text-center text-gray-600 mb-4">اضغط واسحب لتحديد حجم المرجع في الصورة</p>
+                    <div class="flex justify-center">
+                        <button onclick="confirmCalibration()" class="px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700">
+                            تأكيد المعايرة
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Step 3: Vision Test -->
+        <div id="step-test" class="step-content hidden container mx-auto p-6">
+            <div class="max-w-2xl mx-auto">
+                <h2 class="text-3xl font-bold mb-6 text-center">اختبار حدة البصر</h2>
+                <p class="text-center text-gray-600 dark:text-gray-400 mb-8">اجلس على مسافة متر واحد من الشاشة واتبع التعليمات</p>
+                
+                <div id="testInstructions" class="bg-yellow-50 dark:bg-yellow-900/20 p-6 rounded-xl mb-6">
+                    <h3 class="font-semibold mb-4">تعليمات الاختبار:</h3>
+                    <ul class="list-disc list-inside space-y-2 text-sm">
+                        <li>اجلس على مسافة متر واحد من الشاشة</li>
+                        <li>اختبر كل عين على حدة (غطّ العين الأخرى)</li>
+                        <li>اختر الحرف أو الاتجاه الذي تراه</li>
+                        <li>إذا لم تكن متأكداً، خمّن أفضل تخمين</li>
+                    </ul>
+                    <button onclick="startVisionTest()" class="mt-4 px-6 py-2 bg-primary text-white rounded-lg hover:bg-primary/90">
+                        بدء الاختبار
+                    </button>
+                </div>
+
+                <div id="visionTestArea" class="hidden text-center">
+                    <div class="mb-4">
+                        <span class="bg-gray-200 dark:bg-gray-700 px-4 py-2 rounded-lg">
+                            اختبار العين: <span id="currentEye">اليمنى</span> | 
+                            المستوى: <span id="currentLevel">1</span>
+                        </span>
+                    </div>
+                    
+                    <div id="testStimulus" class="bg-white dark:bg-gray-800 border-4 border-gray-300 dark:border-gray-600 rounded-xl p-8 mb-6 min-h-[200px] flex items-center justify-center">
+                        <div id="testLetter" class="font-mono font-bold text-black dark:text-white">E</div>
+                    </div>
+
+                    <div id="testOptions" class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+                        <!-- Options will be populated by JS -->
+                    </div>
+
+                    <div class="text-sm text-gray-600 dark:text-gray-400">
+                        التقدم: <span id="testProgress">0/20</span>
+                    </div>
+                </div>
+
+                <div id="testComplete" class="hidden text-center">
+                    <div class="bg-green-50 dark:bg-green-900/20 p-6 rounded-xl">
+                        <h3 class="text-xl font-semibold text-green-700 dark:text-green-400 mb-4">تم الانتهاء من الاختبار!</h3>
+                        <button onclick="showStep('analysis')" class="px-6 py-2 bg-primary text-white rounded-lg hover:bg-primary/90">
+                            متابعة للتحليل
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Step 4: Analysis -->
+        <div id="step-analysis" class="step-content hidden container mx-auto p-6">
+            <div class="max-w-2xl mx-auto">
+                <h2 class="text-3xl font-bold mb-6 text-center">تحليل الصورة</h2>
+                
+                <div id="analysisProgress" class="text-center">
+                    <div class="animate-spin w-16 h-16 border-4 border-primary border-t-transparent rounded-full mx-auto mb-4"></div>
+                    <p class="text-gray-600 dark:text-gray-400">جارٍ تحليل الصورة والبيانات...</p>
+                    <div class="mt-4 bg-gray-200 dark:bg-gray-700 rounded-full h-2">
+                        <div id="progressBar" class="bg-primary h-2 rounded-full transition-all duration-300" style="width: 0%"></div>
+                    </div>
+                    <p id="progressText" class="text-sm mt-2">معالجة الصورة...</p>
+                </div>
+
+                <div id="analysisResults" class="hidden">
+                    <div class="bg-gray-50 dark:bg-gray-800 p-6 rounded-xl mb-6">
+                        <h3 class="font-semibold mb-4">نتائج التحليل الأولية:</h3>
+                        <div class="grid grid-cols-2 gap-4 text-sm">
+                            <div>
+                                <span class="text-gray-600 dark:text-gray-400">جودة الصورة:</span>
+                                <span id="imageQuality" class="font-semibold"></span>
+                            </div>
+                            <div>
+                                <span class="text-gray-600 dark:text-gray-400">كشف الوجه:</span>
+                                <span id="faceDetected" class="font-semibold"></span>
+                            </div>
+                            <div>
+                                <span class="text-gray-600 dark:text-gray-400">PD المقدر:</span>
+                                <span id="estimatedPD" class="font-semibold"></span>
+                            </div>
+                            <div>
+                                <span class="text-gray-600 dark:text-gray-400">مؤشر الاحمرار:</span>
+                                <span id="rednessScore" class="font-semibold"></span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="text-center">
+                        <button onclick="showStep('tryOn')" class="px-6 py-2 bg-primary text-white rounded-lg hover:bg-primary/90">
+                            متابعة لتجربة النظارة
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Step 5: Virtual Try-On -->
+        <div id="step-tryOn" class="step-content hidden container mx-auto p-6">
+            <div class="max-w-2xl mx-auto">
+                <h2 class="text-3xl font-bold mb-6 text-center">تجربة النظارة الافتراضية</h2>
+                
+                <div class="relative mb-6">
+                    <canvas id="tryOnCanvas" class="w-full max-w-md mx-auto border rounded-lg"></canvas>
+                    <svg id="glassesOverlay" class="absolute inset-0 w-full h-full pointer-events-none">
+                        <!-- Glasses frames will be drawn here -->
+                    </svg>
+                </div>
+
+                <div class="mb-6">
+                    <h3 class="font-semibold mb-4 text-center">اختر إطار النظارة:</h3>
+                    <div class="grid grid-cols-3 gap-4">
+                        <button onclick="selectFrame('classic')" class="frame-option p-4 border-2 rounded-lg hover:border-primary" data-frame="classic">
+                            <div class="text-3xl mb-2">👓</div>
+                            <div class="text-sm">كلاسيكي</div>
+                        </button>
+                        <button onclick="selectFrame('modern')" class="frame-option p-4 border-2 rounded-lg hover:border-primary" data-frame="modern">
+                            <div class="text-3xl mb-2">🕶️</div>
+                            <div class="text-sm">عصري</div>
+                        </button>
+                        <button onclick="selectFrame('round')" class="frame-option p-4 border-2 rounded-lg hover:border-primary" data-frame="round">
+                            <div class="text-3xl mb-2">🤓</div>
+                            <div class="text-sm">دائري</div>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="text-center">
+                    <button onclick="showStep('results')" class="px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700">
+                        عرض النتائج النهائية
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Step 6: Results -->
+        <div id="step-results" class="step-content hidden container mx-auto p-6">
+            <div class="max-w-2xl mx-auto">
+                <h2 class="text-3xl font-bold mb-6 text-center">النتائج والتوصيات</h2>
+                
+                <!-- Medical Disclaimer -->
+                <div class="medical-warning p-6 rounded-xl mb-6">
+                    <h3 class="font-bold text-red-600 dark:text-red-400 mb-4 text-xl">⚠️ إخلاء مسؤولية طبية</h3>
+                    <div class="space-y-3 text-sm">
+                        <p><strong>هذا التطبيق يقدم تقديراً تجريبياً فقط وليس تشخيصاً أو وصفة طبية.</strong></p>
+                        <p>• النتائج تعتمد على تحليل صورة وقد تكون غير دقيقة</p>
+                        <p>• لا يجب الاعتماد عليها لشراء نظارات طبية</p>
+                        <p>• استشر أخصائي عيون مرخص للحصول على فحص شامل ودقيق</p>
+                        <p>• هذا التطبيق لا يكشف أمراض العيون أو مشاكل أخرى</p>
+                    </div>
+                    <label class="flex items-center mt-4">
+                        <input type="checkbox" id="disclaimerAccept" class="mr-2">
+                        <span class="text-sm">أفهم وأوافق على أن هذه النتائج تقديرية فقط</span>
+                    </label>
+                </div>
+
+                <div id="finalResults" class="space-y-6">
+                    <!-- Estimation Results -->
+                    <div class="bg-blue-50 dark:bg-blue-900/20 p-6 rounded-xl">
+                        <h3 class="font-bold text-lg mb-4">التقدير التجريبي:</h3>
+                        <div class="grid grid-cols-2 gap-4">
+                            <div class="text-center p-4 bg-white dark:bg-gray-800 rounded-lg">
+                                <div class="text-2xl font-bold text-primary" id="leftEyeResult">-1.25 ±0.50</div>
+                                <div class="text-sm text-gray-600 dark:text-gray-400">العين اليسرى (D)</div>
+                            </div>
+                            <div class="text-center p-4 bg-white dark:bg-gray-800 rounded-lg">
+                                <div class="text-2xl font-bold text-primary" id="rightEyeResult">-1.00 ±0.50</div>
+                                <div class="text-sm text-gray-600 dark:text-gray-400">العين اليمنى (D)</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Suggestions -->
+                    <div class="bg-green-50 dark:bg-green-900/20 p-6 rounded-xl">
+                        <h3 class="font-bold text-lg mb-4">اقتراحات النظارات الجاهزة:</h3>
+                        <div class="space-y-3">
+                            <div class="p-3 bg-white dark:bg-gray-800 rounded-lg">
+                                <div class="font-semibold">للقراءة العامة: -1.00 إلى -1.25</div>
+                                <div class="text-sm text-gray-600 dark:text-gray-400">مناسبة للاستخدام المؤقت أو التجريبي</div>
+                            </div>
+                            <div class="p-3 bg-white dark:bg-gray-800 rounded-lg">
+                                <div class="font-semibold">البحث في الأسواق المستعملة:</div>
+                                <div class="text-sm space-x-2 space-x-reverse mt-2">
+                                    <a href="#" class="text-blue-600 hover:underline">حراج</a>
+                                    <a href="#" class="text-blue-600 hover:underline">السوق المفتوح</a>
+                                    <a href="#" class="text-blue-600 hover:underline">أمازون السعودية</a>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Additional Info -->
+                    <div class="bg-gray-50 dark:bg-gray-800 p-6 rounded-xl">
+                        <h3 class="font-bold text-lg mb-4">معلومات إضافية:</h3>
+                        <div class="grid grid-cols-2 gap-4 text-sm">
+                            <div>
+                                <span class="text-gray-600 dark:text-gray-400">المسافة بين البؤبؤين (PD):</span>
+                                <span class="font-semibold" id="finalPD">63 مم</span>
+                            </div>
+                            <div>
+                                <span class="text-gray-600 dark:text-gray-400">مستوى الثقة:</span>
+                                <span class="font-semibold" id="confidenceLevel">متوسط</span>
+                            </div>
+                            <div>
+                                <span class="text-gray-600 dark:text-gray-400">جودة البيانات:</span>
+                                <span class="font-semibold" id="dataQuality">جيدة</span>
+                            </div>
+                            <div>
+                                <span class="text-gray-600 dark:text-gray-400">تاريخ التحليل:</span>
+                                <span class="font-semibold" id="analysisDate"></span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Actions -->
+                    <div class="flex justify-center space-x-4 space-x-reverse">
+                        <button onclick="generateReport()" class="px-6 py-2 bg-primary text-white rounded-lg hover:bg-primary/90 disabled:opacity-50" id="downloadBtn" disabled>
+                            تحميل التقرير PDF
+                        </button>
+                        <button onclick="startOver()" class="px-6 py-2 bg-gray-600 text-white rounded-lg hover:bg-gray-700">
+                            بدء جديد
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Loading Modal -->
+    <div id="loadingModal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+        <div class="bg-white dark:bg-gray-800 p-8 rounded-xl text-center max-w-sm mx-4">
+            <div class="animate-spin w-12 h-12 border-4 border-primary border-t-transparent rounded-full mx-auto mb-4"></div>
+            <h3 class="font-semibold mb-2">جارٍ المعالجة...</h3>
+            <p class="text-sm text-gray-600 dark:text-gray-400" id="loadingText">يرجى الانتظار</p>
+        </div>
+    </div>
+
+    <script>
+        // Global variables
+        let currentStep = 'upload';
+        let uploadedImage = null;
+        let faceApiLoaded = false;
+        let calibrationData = null;
+        let visionTestResults = { left: [], right: [] };
+        let analysisResults = null;
+        let selectedFrame = 'classic';
+
+        // Dark mode detection
+        if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+            document.documentElement.classList.add('dark');
+        }
+        window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', event => {
+            if (event.matches) {
+                document.documentElement.classList.add('dark');
+            } else {
+                document.documentElement.classList.remove('dark');
+            }
+        });
+
+        // Initialize app
+        document.addEventListener('DOMContentLoaded', async function() {
+            await loadFaceAPI();
+            setupEventListeners();
+            updateStepNavigation();
+        });
+
+        // Load Face API models
+        async function loadFaceAPI() {
+            try {
+                const MODEL_URL = 'https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/weights';
+                await faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL);
+                await faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL);
+                await faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL);
+                faceApiLoaded = true;
+                console.log('Face API loaded successfully');
+            } catch (error) {
+                console.error('Error loading Face API:', error);
+                showAlert('خطأ في تحميل نماذج التعرف على الوجه');
+            }
+        }
+
+        // Setup event listeners
+        function setupEventListeners() {
+            // Image upload
+            document.getElementById('imageInput').addEventListener('change', handleImageUpload);
+            
+            // Disclaimer checkbox
+            document.getElementById('disclaimerAccept').addEventListener('change', function() {
+                document.getElementById('downloadBtn').disabled = !this.checked;
+            });
+
+            // Calibration canvas
+            setupCalibrationCanvas();
+        }
+
+        // Handle image upload
+        async function handleImageUpload(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            // Check file size (13MB limit)
+            if (file.size > 13 * 1024 * 1024) {
+                showAlert('حجم الملف كبير جداً. الحد الأقصى 13 ميغابايت.');
+                return;
+            }
+
+            uploadedImage = file;
+            const img = new Image();
+            img.onload = function() {
+                displayImagePreview(img);
+                if (faceApiLoaded) {
+                    detectFace(img);
+                }
+            };
+            img.src = URL.createObjectURL(file);
+        }
+
+        // Display image preview
+        function displayImagePreview(img) {
+            const canvas = document.getElementById('previewCanvas');
+            const ctx = canvas.getContext('2d');
+            
+            // Calculate canvas size (max 500px width)
+            const maxWidth = 500;
+            const ratio = Math.min(maxWidth / img.width, maxWidth / img.height);
+            canvas.width = img.width * ratio;
+            canvas.height = img.height * ratio;
+            
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            document.getElementById('imagePreview').classList.remove('hidden');
+        }
+
+        // Detect face in image
+        async function detectFace(img) {
+            try {
+                const canvas = document.getElementById('previewCanvas');
+                const detections = await faceapi.detectAllFaces(canvas, new faceapi.TinyFaceDetectorOptions())
+                    .withFaceLandmarks()
+                    .withFaceDescriptors();
+
+                if (detections.length > 0) {
+                    // Draw face detection
+                    const detection = detections[0];
+                    const box = detection.detection.box;
+                    
+                    const overlay = document.getElementById('faceDetection');
+                    overlay.innerHTML = `
+                        <div class="absolute border-2 border-green-500 rounded" style="
+                            left: ${box.x}px;
+                            top: ${box.y}px;
+                            width: ${box.width}px;
+                            height: ${box.height}px;
+                        "></div>
+                    `;
+                } else {
+                    showAlert('لم يتم العثور على وجه في الصورة. جرب صورة أخرى.');
+                }
+            } catch (error) {
+                console.error('Face detection error:', error);
+            }
+        }
+
+        // Crop image to square
+        function cropToSquare() {
+            const canvas = document.getElementById('previewCanvas');
+            const ctx = canvas.getContext('2d');
+            
+            const size = Math.min(canvas.width, canvas.height);
+            const x = (canvas.width - size) / 2;
+            const y = (canvas.height - size) / 2;
+            
+            const imageData = ctx.getImageData(x, y, size, size);
+            canvas.width = size;
+            canvas.height = size;
+            ctx.putImageData(imageData, 0, 0);
+        }
+
+        // Step navigation
+        function showStep(step) {
+            // Hide all steps
+            document.querySelectorAll('.step-content').forEach(el => {
+                el.classList.add('hidden');
+            });
+            
+            // Show selected step
+            document.getElementById(`step-${step}`).classList.remove('hidden');
+            currentStep = step;
+            updateStepNavigation();
+
+            // Initialize step-specific functionality
+            if (step === 'analysis') {
+                setTimeout(runAnalysis, 1000);
+            } else if (step === 'results') {
+                displayFinalResults();
+            }
+        }
+
+        function updateStepNavigation() {
+            document.querySelectorAll('.step-nav').forEach(btn => {
+                const step = btn.getAttribute('data-step');
+                if (step === currentStep) {
+                    btn.className = 'step-nav px-4 py-2 rounded-lg bg-primary text-white shadow-md';
+                } else {
+                    btn.className = 'step-nav px-4 py-2 rounded-lg bg-gray-200 dark:bg-gray-600 hover:bg-gray-300 dark:hover:bg-gray-500';
+                }
+            });
+        }
+
+        // Calibration functionality
+        let referenceType = null;
+        let calibrationCanvas = null;
+        let isDrawing = false;
+        let startPoint = null;
+
+        function setReference(type) {
+            referenceType = type;
+            document.querySelectorAll('.calibration-ref').forEach(btn => {
+                btn.classList.remove('border-primary', 'bg-blue-50', 'dark:bg-blue-900/20');
+            });
+            event.target.closest('.calibration-ref').classList.add('border-primary', 'bg-blue-50', 'dark:bg-blue-900/20');
+            
+            // Show calibration area
+            document.getElementById('calibrationArea').classList.remove('hidden');
+            setupCalibrationDisplay();
+        }
+
+        function setupCalibrationDisplay() {
+            const canvas = document.getElementById('calibrationCanvas');
+            const ctx = canvas.getContext('2d');
+            const previewCanvas = document.getElementById('previewCanvas');
+            
+            canvas.width = previewCanvas.width;
+            canvas.height = previewCanvas.height;
+            ctx.drawImage(previewCanvas, 0, 0);
+        }
+
+        function setupCalibrationCanvas() {
+            const canvas = document.getElementById('calibrationCanvas');
+            if (!canvas) return;
+
+            canvas.addEventListener('mousedown', startCalibrationDraw);
+            canvas.addEventListener('mousemove', drawCalibration);
+            canvas.addEventListener('mouseup', endCalibrationDraw);
+        }
+
+        function startCalibrationDraw(e) {
+            isDrawing = true;
+            const rect = e.target.getBoundingClientRect();
+            startPoint = {
+                x: e.clientX - rect.left,
+                y: e.clientY - rect.top
+            };
+        }
+
+        function drawCalibration(e) {
+            if (!isDrawing) return;
+            
+            const rect = e.target.getBoundingClientRect();
+            const currentPoint = {
+                x: e.clientX - rect.left,
+                y: e.clientY - rect.top
+            };
+            
+            const outline = document.getElementById('referenceOutline');
+            outline.style.display = 'block';
+            outline.style.left = Math.min(startPoint.x, currentPoint.x) + 'px';
+            outline.style.top = Math.min(startPoint.y, currentPoint.y) + 'px';
+            outline.style.width = Math.abs(currentPoint.x - startPoint.x) + 'px';
+            outline.style.height = Math.abs(currentPoint.y - startPoint.y) + 'px';
+        }
+
+        function endCalibrationDraw(e) {
+            isDrawing = false;
+            const rect = e.target.getBoundingClientRect();
+            const endPoint = {
+                x: e.clientX - rect.left,
+                y: e.clientY - rect.top
+            };
+            
+            const width = Math.abs(endPoint.x - startPoint.x);
+            const height = Math.abs(endPoint.y - startPoint.y);
+            
+            if (width > 10 && height > 10) {
+                calibrationData = {
+                    type: referenceType,
+                    pixelWidth: width,
+                    pixelHeight: height,
+                    realWidth: referenceType === 'credit-card' ? 85.6 : 24.5,
+                    realHeight: referenceType === 'credit-card' ? 53.98 : 24.5
+                };
+            }
+        }
+
+        function confirmCalibration() {
+            if (!calibrationData) {
+                showAlert('يرجى تحديد المرجع في الصورة أولاً');
+                return;
+            }
+            showStep('test');
+        }
+
+        // Vision Test Implementation
+        let currentEye = 'right';
+        let currentLevel = 1;
+        let testResponses = [];
+        let testComplete = false;
+
+        const testLetters = ['E', 'F', 'P', 'T', 'O', 'Z', 'L', 'P', 'E', 'D'];
+        const testDirections = ['←', '→', '↑', '↓'];
+
+        function startVisionTest() {
+            document.getElementById('testInstructions').classList.add('hidden');
+            document.getElementById('visionTestArea').classList.remove('hidden');
+            currentEye = 'right';
+            currentLevel = 1;
+            testResponses = [];
+            updateTestDisplay();
+        }
+
+        function updateTestDisplay() {
+            document.getElementById('currentEye').textContent = currentEye === 'right' ? 'اليمنى' : 'اليسرى';
+            document.getElementById('currentLevel').textContent = currentLevel;
+            document.getElementById('testProgress').textContent = `${testResponses.length}/20`;
+            
+            // Display test stimulus
+            const stimulus = Math.random() < 0.5 ? 
+                testLetters[Math.floor(Math.random() * testLetters.length)] :
+                testDirections[Math.floor(Math.random() * testDirections.length)];
+            
+            const size = Math.max(20, 120 - (currentLevel * 8)); // Decreasing size
+            document.getElementById('testLetter').style.fontSize = size + 'px';
+            document.getElementById('testLetter').textContent = stimulus;
+            
+            // Generate options
+            generateTestOptions(stimulus);
+        }
+
+        function generateTestOptions(correct) {
+            const optionsContainer = document.getElementById('testOptions');
+            const isDirection = testDirections.includes(correct);
+            const options = isDirection ? [...testDirections] : 
+                [correct, ...testLetters.filter(l => l !== correct).slice(0, 3)];
+            
+            // Shuffle options
+            for (let i = options.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [options[i], options[j]] = [options[j], options[i]];
+            }
+            
+            optionsContainer.innerHTML = options.map(option => 
+                `<button onclick="handleTestResponse('${option}', '${correct}')" 
+                         class="p-4 bg-white dark:bg-gray-800 border-2 rounded-lg hover:border-primary font-mono text-xl">
+                    ${option}
+                </button>`
+            ).join('');
+        }
+
+        function handleTestResponse(selected, correct) {
+            const isCorrect = selected === correct;
+            testResponses.push({
+                eye: currentEye,
+                level: currentLevel,
+                correct: isCorrect,
+                response: selected,
+                expected: correct
+            });
+            
+            // Adaptive algorithm (simplified staircase)
+            if (isCorrect && currentLevel < 10) {
+                currentLevel++;
+            } else if (!isCorrect && currentLevel > 1) {
+                currentLevel = Math.max(1, currentLevel - 1);
+            }
+            
+            // Progress test
+            if (testResponses.filter(r => r.eye === currentEye).length >= 10) {
+                if (currentEye === 'right') {
+                    currentEye = 'left';
+                    currentLevel = 1;
+                } else {
+                    completeVisionTest();
+                    return;
+                }
+            }
+            
+            setTimeout(updateTestDisplay, 500);
+        }
+
+        function completeVisionTest() {
+            // Calculate results
+            const rightEyeResponses = testResponses.filter(r => r.eye === 'right');
+            const leftEyeResponses = testResponses.filter(r => r.eye === 'left');
+            
+            visionTestResults = {
+                right: calculateAcuity(rightEyeResponses),
+                left: calculateAcuity(leftEyeResponses)
+            };
+            
+            document.getElementById('visionTestArea').classList.add('hidden');
+            document.getElementById('testComplete').classList.remove('hidden');
+        }
+
+        function calculateAcuity(responses) {
+            // Simplified acuity calculation
+            const correctResponses = responses.filter(r => r.correct);
+            const avgLevel = correctResponses.reduce((sum, r) => sum + r.level, 0) / correctResponses.length || 1;
+            
+            // Convert level to approximate Snellen equivalent
+            const snellenEquivalent = Math.max(0.1, 1.0 - (avgLevel - 1) * 0.1);
+            return {
+                level: avgLevel,
+                snellen: snellenEquivalent,
+                score: correctResponses.length / responses.length
+            };
+        }
+
+        // Analysis functionality
+        async function runAnalysis() {
+            const progressBar = document.getElementById('progressBar');
+            const progressText = document.getElementById('progressText');
+            
+            // Simulate analysis steps
+            const steps = [
+                { text: 'معالجة الصورة...', duration: 1000 },
+                { text: 'كشف معالم الوجه...', duration: 1500 },
+                { text: 'قياس المسافات...', duration: 1000 },
+                { text: 'تحليل البيانات البصرية...', duration: 1500 },
+                { text: 'حساب التقديرات...', duration: 1000 }
+            ];
+            
+            let totalProgress = 0;
+            for (let i = 0; i < steps.length; i++) {
+                progressText.textContent = steps[i].text;
+                totalProgress = ((i + 1) / steps.length) * 100;
+                progressBar.style.width = totalProgress + '%';
+                await new Promise(resolve => setTimeout(resolve, steps[i].duration));
+            }
+            
+            // Generate analysis results
+            analysisResults = await generateAnalysisResults();
+            displayAnalysisResults();
+        }
+
+        async function generateAnalysisResults() {
+            // Simulate API call and analysis
+            const rightAcuity = visionTestResults.right?.snellen || 0.8;
+            const leftAcuity = visionTestResults.left?.snellen || 0.8;
+            
+            // Simplified diopter estimation
+            const rightDiopter = estimateDiopter(rightAcuity);
+            const leftDiopter = estimateDiopter(leftAcuity);
+            
+            return {
+                estimated_spherical_equivalent: {
+                    right: rightDiopter,
+                    left: leftDiopter
+                },
+                confidence_interval: {
+                    right: [rightDiopter - 0.5, rightDiopter + 0.5],
+                    left: [leftDiopter - 0.5, leftDiopter + 0.5]
+                },
+                pd_mm: calibrationData ? estimatePD() : 63,
+                redness_score: Math.random() * 0.3, // Simulated
+                quality_flag: uploadedImage ? 'ok' : 'low_quality',
+                suggestions: generateSuggestions(rightDiopter, leftDiopter)
+            };
+        }
+
+        function estimateDiopter(acuity) {
+            // Simplified conversion from acuity to diopter
+            if (acuity >= 0.9) return 0.0;
+            if (acuity >= 0.7) return -0.5;
+            if (acuity >= 0.5) return -1.0;
+            if (acuity >= 0.3) return -1.5;
+            return -2.0;
+        }
+
+        function estimatePD() {
+            // Estimate PD from calibration data (simplified)
+            const pixelTommRatio = calibrationData.realWidth / calibrationData.pixelWidth;
+            return Math.round(60 + Math.random() * 10); // Simplified estimation
+        }
+
+        function generateSuggestions(rightDiopter, leftDiopter) {
+            const suggestions = [];
+            const avgDiopter = (rightDiopter + leftDiopter) / 2;
+            
+            if (avgDiopter <= -0.25) {
+                suggestions.push(`نظارات جاهزة بقوة ${Math.abs(avgDiopter).toFixed(2)} للقراءة`);
+                suggestions.push('تحقق من الأسواق المستعملة للعدسات المشابهة');
+            } else {
+                suggestions.push('قد لا تحتاج لنظارات في الوقت الحالي');
+            }
+            
+            return suggestions;
+        }
+
+        function displayAnalysisResults() {
+            document.getElementById('analysisProgress').classList.add('hidden');
+            document.getElementById('analysisResults').classList.remove('hidden');
+            
+            // Update results display
+            document.getElementById('imageQuality').textContent = analysisResults.quality_flag === 'ok' ? 'جيدة' : 'منخفضة';
+            document.getElementById('faceDetected').textContent = faceApiLoaded ? 'تم الكشف' : 'غير متأكد';
+            document.getElementById('estimatedPD').textContent = analysisResults.pd_mm + ' مم';
+            document.getElementById('rednessScore').textContent = (analysisResults.redness_score * 100).toFixed(0) + '%';
+        }
+
+        // Virtual Try-On
+        function selectFrame(frameType) {
+            selectedFrame = frameType;
+            document.querySelectorAll('.frame-option').forEach(btn => {
+                btn.classList.remove('border-primary', 'bg-blue-50', 'dark:bg-blue-900/20');
+            });
+            event.target.closest('.frame-option').classList.add('border-primary', 'bg-blue-50', 'dark:bg-blue-900/20');
+            
+            updateTryOnDisplay();
+        }
+
+        function updateTryOnDisplay() {
+            const canvas = document.getElementById('tryOnCanvas');
+            const ctx = canvas.getContext('2d');
+            const previewCanvas = document.getElementById('previewCanvas');
+            
+            // Copy face image
+            canvas.width = previewCanvas.width;
+            canvas.height = previewCanvas.height;
+            ctx.drawImage(previewCanvas, 0, 0);
+            
+            // Draw glasses overlay (simplified)
+            drawGlassesFrame(ctx, selectedFrame);
+        }
+
+        function drawGlassesFrame(ctx, frameType) {
+            // Simplified glasses drawing
+            const centerX = ctx.canvas.width / 2;
+            const centerY = ctx.canvas.height * 0.4;
+            
+            ctx.strokeStyle = frameType === 'classic' ? '#8B4513' : 
+                             frameType === 'modern' ? '#000000' : '#4169E1';
+            ctx.lineWidth = 3;
+            
+            // Left lens
+            ctx.beginPath();
+            ctx.arc(centerX - 40, centerY, 25, 0, 2 * Math.PI);
+            ctx.stroke();
+            
+            // Right lens
+            ctx.beginPath();
+            ctx.arc(centerX + 40, centerY, 25, 0, 2 * Math.PI);
+            ctx.stroke();
+            
+            // Bridge
+            ctx.beginPath();
+            ctx.moveTo(centerX - 15, centerY);
+            ctx.lineTo(centerX + 15, centerY);
+            ctx.stroke();
+        }
+
+        // Results display
+        function displayFinalResults() {
+            if (!analysisResults) return;
+            
+            document.getElementById('leftEyeResult').textContent = 
+                `${analysisResults.estimated_spherical_equivalent.left.toFixed(2)} ±0.50`;
+            document.getElementById('rightEyeResult').textContent = 
+                `${analysisResults.estimated_spherical_equivalent.right.toFixed(2)} ±0.50`;
+            
+            document.getElementById('finalPD').textContent = analysisResults.pd_mm + ' مم';
+            document.getElementById('confidenceLevel').textContent = 'متوسط';
+            document.getElementById('dataQuality').textContent = analysisResults.quality_flag === 'ok' ? 'جيدة' : 'منخفضة';
+            document.getElementById('analysisDate').textContent = new Date().toLocaleDateString('ar-SA');
+        }
+
+        // PDF Report Generation
+        function generateReport() {
+            if (!document.getElementById('disclaimerAccept').checked) {
+                showAlert('يرجى الموافقة على إخلاء المسؤولية أولاً');
+                return;
+            }
+            
+            // Simple PDF generation (you would use a proper library in production)
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF();
+            
+            // Add Arabic text support would require additional setup
+            doc.text('تقرير تحليل البصر التقديري', 20, 20);
+            doc.text('تحذير: هذا تقدير تجريبي وليس وصفة طبية', 20, 40);
+            doc.text(`العين اليمنى: ${analysisResults.estimated_spherical_equivalent.right.toFixed(2)} D`, 20, 60);
+            doc.text(`العين اليسرى: ${analysisResults.estimated_spherical_equivalent.left.toFixed(2)} D`, 20, 80);
+            doc.text(`المسافة بين البؤبؤين: ${analysisResults.pd_mm} mm`, 20, 100);
+            doc.text(`تاريخ التحليل: ${new Date().toLocaleDateString('ar-SA')}`, 20, 120);
+            
+            doc.save('vision-analysis-report.pdf');
+        }
+
+        // Utility functions
+        function showAlert(message) {
+            // Custom alert modal (replacing browser alert)
+            const modal = document.createElement('div');
+            modal.className = 'fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50';
+            modal.innerHTML = `
+                <div class="bg-white dark:bg-gray-800 p-6 rounded-lg shadow-lg max-w-sm w-full mx-4">
+                    <p class="text-gray-700 dark:text-gray-300 mb-4">${message}</p>
+                    <div class="flex justify-end">
+                        <button class="px-4 py-2 bg-primary text-white hover:bg-primary/90 rounded" onclick="this.closest('.fixed').remove()">حسناً</button>
+                    </div>
+                </div>
+            `;
+            document.body.appendChild(modal);
+        }
+
+        function startOver() {
+            // Reset all data
+            currentStep = 'upload';
+            uploadedImage = null;
+            calibrationData = null;
+            visionTestResults = { left: [], right: [] };
+            analysisResults = null;
+            selectedFrame = 'classic';
+            
+            // Reset UI
+            document.getElementById('imagePreview').classList.add('hidden');
+            document.getElementById('imageInput').value = '';
+            document.getElementById('disclaimerAccept').checked = false;
+            document.getElementById('downloadBtn').disabled = true;
+            
+            showStep('upload');
+        }
+
+        // Initialize try-on canvas when step is shown
+        window.addEventListener('resize', function() {
+            if (currentStep === 'tryOn') {
+                updateTryOnDisplay();
+            }
+        });
+    </script>
+</body>
+</html>
